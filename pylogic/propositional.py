@@ -762,3 +762,97 @@ def dpll_satisfiable(s: Clause) -> bool:
     symbols = find_clause_symbols(cnf_clauses)
     initial_model: Dict[str, Optional[bool]] = defaultdict(lambda: None)
     return dpll(cnf_clauses, symbols, initial_model, set())
+
+
+def walksat(
+    s: Clause,
+    p: float = 0.5,
+    max_flips: int = 10000,
+    seed: Optional[int] = None,
+) -> Optional[Dict[str, bool]]:
+    """WalkSAT algorithm for satisfiability checking (AIMA).
+
+    Converts the sentence to CNF, starts from a random assignment, and
+    iteratively flips variables to satisfy all clauses. With probability
+    ``p`` a random variable in an unsatisfied clause is flipped; otherwise
+    the variable whose flip minimises the number of unsatisfied clauses
+    (greedy / min-break) is chosen.
+
+    :param s: A propositional logic sentence.
+    :param p: Probability of choosing a random variable in an unsatisfied clause.
+    :param max_flips: Maximum number of flips before giving up.
+    :param seed: Optional seed for reproducibility.
+    :return: A satisfying model as a dict mapping identifiers to bools, or
+        None if unsatisfiable.
+    """
+    import random
+
+    if not isinstance(s, Clause):
+        raise Exception("Input must be a propositional logic sentence.")
+
+    rng = random.Random(seed)
+
+    # Convert to CNF and extract clauses
+    cnf = to_cnf(s)
+    parser = CnfParser()
+    cnf_clauses = parser.parse(cnf)
+
+    if not cnf_clauses:
+        return {}
+
+    # Collect all symbols (sorted for reproducibility)
+    symbols = find_clause_symbols(cnf_clauses)
+    if not symbols:
+        return {}
+    symbols = sorted(symbols)
+
+    # Build a list of clause literal sets for efficient access
+    clause_list = []
+    for cc in sorted(cnf_clauses, key=lambda c: str(c)):
+        clause_list.append(sorted(cc.literals, key=lambda v: str(v)))
+
+    # Start from a random assignment
+    model: Dict[str, bool] = {sym: rng.random() < 0.5 for sym in symbols}
+
+    def _is_satisfied(literals):
+        for lit in literals:
+            val = model[lit.identifier]
+            if lit.is_negated:
+                val = not val
+            if val:
+                return True
+        return False
+
+    def _unsatisfied_clauses():
+        return [i for i, lits in enumerate(clause_list) if not _is_satisfied(lits)]
+
+    for _ in range(max_flips):
+        unsat = _unsatisfied_clauses()
+        if not unsat:
+            return model
+
+        # Pick a random unsatisfied clause
+        ci = rng.choice(unsat)
+        lits = clause_list[ci]
+
+        if rng.random() < p:
+            # Random walk: flip a random symbol in the clause
+            flip_var = rng.choice(lits)
+        else:
+            # Greedy: flip the symbol that minimises unsatisfied clauses
+            best_var = None
+            best_count = float("inf")
+            for lit in lits:
+                sym = lit.identifier
+                # Count unsatisfied clauses if we flip this symbol
+                model[sym] = not model[sym]
+                count = len(_unsatisfied_clauses())
+                model[sym] = not model[sym]
+                if count < best_count:
+                    best_count = count
+                    best_var = sym
+            flip_var = Variable(best_var, False) if best_var else rng.choice(lits)
+
+        model[flip_var.identifier] = not model[flip_var.identifier]
+
+    return None
