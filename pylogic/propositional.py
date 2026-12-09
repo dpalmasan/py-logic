@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import DefaultDict, Dict, List, Optional, Set, Tuple, Union, no_type_check
+from typing import DefaultDict, Dict, List, Optional, Set, Tuple, Union, cast
 from functools import reduce, singledispatchmethod
 from collections import defaultdict
 
@@ -286,7 +286,9 @@ class CnfClause:
         c2p = c1 if ~literal in self else c2
 
         c1p._literals.remove(literal)
-        c2p._literals.remove(~literal)  # type: ignore
+        neg_literal = ~literal
+        assert isinstance(neg_literal, Variable)
+        c2p._literals.remove(neg_literal)
         return CnfClause(c1p._literals | c2p._literals)
 
     def is_empty_clause(self) -> bool:
@@ -343,10 +345,10 @@ class CnfClause:
 
 
 class PropLogicKB(ABC):
-    _clauses: Optional[Union[Set[Clause], List[Clause]]] = None
+    _clauses: Optional[Union[Set[Union[Clause, CnfClause]], List[Union[Clause, CnfClause]]]] = None
 
     @property
-    def clauses(self) -> Optional[Union[Set[Clause], List[Clause]]]:
+    def clauses(self) -> Optional[Union[Set[Union[Clause, CnfClause]], List[Union[Clause, CnfClause]]]]:
         return self._clauses
 
     @singledispatchmethod
@@ -363,24 +365,22 @@ class PropLogicKB(ABC):
 
         if isinstance(self.clauses, set):
             self.clauses.add(clause)
-        else:
-            self.clauses.append(clause)  # type: ignore
+        elif isinstance(self.clauses, list):
+            self.clauses.append(clause)
 
-    @no_type_check
     @add.register
-    def _(self, clause: CnfClause) -> None:  # type: ignore
+    def _(self, clause: CnfClause) -> None:
         assert isinstance(self, PropLogicKB)
+        assert isinstance(self.clauses, set)
         self.clauses.add(clause)
 
-    @no_type_check
     @add.register
-    def _(self, clauses: list) -> None:  # type: ignore
+    def _(self, clauses: list) -> None:
         for clause in clauses:
             self.add(clause)
 
-    @no_type_check
     @add.register
-    def _(self, clauses: set) -> None:  # type: ignore
+    def _(self, clauses: set) -> None:
         for clause in clauses:
             self.add(clause)
 
@@ -390,24 +390,22 @@ class PropLogicKB(ABC):
 
 
 class ResolutionKB(PropLogicKB):
-    @no_type_check
     def __init__(
-        self, clauses: Optional[Union[Set[Clause], List[Clause], Clause]] = None
+        self, clauses: Optional[Union[Set[Union[Clause, CnfClause]], List[Union[Clause, CnfClause]], Clause]] = None
     ):
-        clauses = set() if clauses is None else clauses
-        cnf_clauses = set()
+        cnf_clauses: Set[CnfClause] = set()
         parser = CnfParser()
-        if not isinstance(clauses, Clause):
+        if isinstance(clauses, Clause):
+            cnf_clauses = parser.parse(to_cnf(clauses))
+        elif clauses is not None:
             for clause in clauses:
                 if not isinstance(clause, CnfClause):
                     cnf_clause = parser.parse(to_cnf(clause))
                     cnf_clauses |= cnf_clause
                 else:
                     cnf_clauses |= {clause}
-        else:
-            cnf_clauses = parser.parse(to_cnf(clauses))
 
-        self._clauses = cnf_clauses if cnf_clauses else set()
+        self._clauses = cast(Optional[Union[Set[Union[Clause, CnfClause]], List[Union[Clause, CnfClause]]]], cnf_clauses if cnf_clauses else set())
 
     def query(self, alpha: Clause) -> bool:
         return pl_resolution(self, alpha)
@@ -427,9 +425,10 @@ class DpllKB(PropLogicKB):
             return
         self._clauses.extend(clauses)
 
-    @no_type_check
     def query(self, alpha: Clause) -> bool:
-        return dpll_satisfiable(reduce(lambda x, y: x & y, self.clauses) & alpha)
+        assert self.clauses is not None
+        clauses: List[Clause] = cast(List[Clause], self.clauses)
+        return dpll_satisfiable(reduce(lambda x, y: x & y, clauses) & alpha)
 
 
 class CnfParser:
@@ -494,25 +493,24 @@ class BadHornClause(Exception):
 # TODO: Remove the Union on consequents, should only be a variable
 class HornClause:
     def __init__(
-        self, antecedents: List[Variable], consequent: Union[Variable, bool] = None
+        self, antecedents: List[Variable], consequent: Optional[Union[Variable, bool]] = None
     ):
+        self._antecedents: List[Variable] = antecedents
+        self._consequent: Union[Variable, bool] = consequent if consequent is not None else False
+
         for antecedent in antecedents:
             if antecedent.is_negated:
                 raise BadHornClause("Antecedents should not be negated")
 
         if len(antecedents) == 1 and consequent is None:
-            self._antecedents = antecedents
             self._consequent = True
             return
 
         if isinstance(consequent, Variable) and consequent.is_negated:
             self._consequent = False
-            antecedents.append(~consequent)  # type: ignore
-        elif consequent is None:
-            self._consequent = False
-        else:
-            self._consequent = consequent  # type: ignore
-        self._antecedents = antecedents
+            neg_consequent = ~consequent
+            assert isinstance(neg_consequent, Variable)
+            antecedents.append(neg_consequent)
 
     @property
     def antecedents(self) -> List[Variable]:
@@ -560,7 +558,7 @@ def pl_fc_entails(kb: Set[HornClause], q: Variable) -> bool:
     """
 
     # TODO: Deal with cases with contradictions on known variable values
-    agenda: Set[Union[Variable, bool]] = set()
+    agenda: Set[Variable] = set()
     count = defaultdict(lambda: 0)
     for hc in kb:
         for variable in hc.antecedents:
@@ -571,8 +569,8 @@ def pl_fc_entails(kb: Set[HornClause], q: Variable) -> bool:
     inferred: Dict[Variable, bool] = defaultdict(lambda: False)
     while agenda:
         p = agenda.pop()
-        if not inferred[p]:  # type: ignore
-            inferred[p] = True  # type: ignore
+        if not inferred[p]:
+            inferred[p] = True
         for hc in kb:
             if p not in hc.antecedents:
                 continue
@@ -580,7 +578,8 @@ def pl_fc_entails(kb: Set[HornClause], q: Variable) -> bool:
             if count[hc] == 0:
                 if hc.consequent == q:
                     return True
-                agenda.add(hc.consequent)
+                if isinstance(hc.consequent, Variable):
+                    agenda.add(hc.consequent)
     return False
 
 
@@ -600,20 +599,27 @@ def pl_resolution(kb: ResolutionKB, alpha: Clause, maxit=1000) -> bool:
     it = 1
     while it <= maxit:
         literal_clause_map: DefaultDict[Variable, List[CnfClause]] = defaultdict(list)
-        for clause in interesting_clauses.clauses:
+        assert isinstance(interesting_clauses.clauses, set)
+        interesting_cnf: Set[CnfClause] = cast(Set[CnfClause], interesting_clauses.clauses)
+        for clause in interesting_cnf:
             for literal in clause.literals:
-                literal_clause_map[literal].append(clause)  # type: ignore
+                literal_clause_map[literal].append(clause)
 
         assert isinstance(kb.clauses, list) or isinstance(kb.clauses, set)
-        for clause in kb.clauses:  # type: ignore
+        kb_cnf_clauses: Set[CnfClause] = cast(Set[CnfClause], kb.clauses)
+        for clause in kb_cnf_clauses:
             for literal in clause.literals:
-                literal_clause_map[literal].append(clause)  # type: ignore
+                literal_clause_map[literal].append(clause)
 
         clause_pairs: List[Tuple[CnfClause, CnfClause, Variable]] = []
+        assert isinstance(interesting_clauses.clauses, set)
         for ci in interesting_clauses.clauses:
+            assert isinstance(ci, CnfClause)
             for literal in ci.literals:
-                if ~literal in literal_clause_map:
-                    for cj in literal_clause_map[~literal]:  # type: ignore
+                neg_literal = ~literal
+                assert isinstance(neg_literal, Variable)
+                if neg_literal in literal_clause_map:
+                    for cj in literal_clause_map[neg_literal]:
                         clause_pairs.append((ci, cj, literal))
 
         for ci, cj, literal in clause_pairs:
@@ -627,13 +633,15 @@ def pl_resolution(kb: ResolutionKB, alpha: Clause, maxit=1000) -> bool:
                 new_knowledge.add(res)
 
         added_knowledge = False
-        for clause in new_knowledge.clauses:
+        assert new_knowledge.clauses is not None
+        new_knowledge_cnf: Set[CnfClause] = cast(Set[CnfClause], new_knowledge.clauses)
+        for clause in new_knowledge_cnf:
             any_subset = False
-            for old_clause in interesting_clauses.clauses:
+            for old_clause in interesting_cnf:
                 if old_clause.issubset(clause):
                     any_subset = True
 
-            for old_clause in kb.clauses:
+            for old_clause in kb_cnf_clauses:
                 if old_clause.issubset(clause):
                     any_subset = True
 

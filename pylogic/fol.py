@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Dict, List, Optional, Tuple, no_type_check, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 from pylogic.common_defs import Operator
 
@@ -148,13 +148,12 @@ class Substitution:
     def is_empty(self) -> bool:
         return len(self._substitution_values) == 0
 
-    @no_type_check
     def substitute(self, pred: Predicate) -> Predicate:
 
-        args: Tuple[Term] = tuple(
+        args: List[Term] = [
             self._substitution_values.get(self._arg_exception_handler(arg), arg)
             for arg in pred.args
-        )
+        ]
         return Predicate(pred.identifier, args)
 
     @property
@@ -206,6 +205,7 @@ class HornClauseFOL:
         antecedents: List[Predicate],
         consequent: Optional[Union[Predicate, bool]] = None,
     ):
+        self._consequent: Union[Predicate, bool]
         antecedents = sorted(antecedents, key=lambda x: x.identifier)
         for antecedent in antecedents:
             if antecedent.is_negated:
@@ -227,7 +227,7 @@ class HornClauseFOL:
         elif consequent is None:
             self._consequent = False
         else:
-            self._consequent = consequent  # type: ignore
+            self._consequent = consequent
         self._antecedents = antecedents
 
     @property
@@ -388,13 +388,13 @@ def standardize_variables(rule: HornClauseFOL, counter):
     return HornClauseFOL(new_antecedents, new_consequent), counter
 
 
-@no_type_check
-def fol_fc_ask(kb: List[HornClauseFOL], alpha) -> Optional[Substitution]:
-    known_facts = []
-    known_facts_identifier = []
-    actual_kb = []
+def fol_fc_ask(kb: List[HornClauseFOL], alpha: Predicate) -> Optional[Substitution]:
+    known_facts: List[Predicate] = []
+    known_facts_identifier: List[str] = []
+    actual_kb: List[HornClauseFOL] = []
     for hc in kb:
         if is_fact(hc):
+            assert isinstance(hc.consequent, Predicate)
             known_facts.append(hc.consequent)
             known_facts_identifier.append(hc.consequent.identifier)
         else:
@@ -406,7 +406,7 @@ def fol_fc_ask(kb: List[HornClauseFOL], alpha) -> Optional[Substitution]:
         counter = 0
         for rule in actual_kb:
             rule, counter = standardize_variables(rule, counter)
-            theta = Substitution({})
+            theta: Optional[Substitution] = Substitution({})
             for antecedent in rule.antecedents:
                 for fact, identifier in zip(known_facts, known_facts_identifier):
                     if antecedent.identifier == identifier:
