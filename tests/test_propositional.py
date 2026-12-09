@@ -4,6 +4,7 @@ from pylogic.propositional import (
     BadHornClause,
     BicondClause,
     Clause,
+    CnfClause,
     CnfParser,
     DpllKB,
     HornClause,
@@ -15,7 +16,7 @@ from pylogic.propositional import (
     find_unit_clause,
     pl_fc_entails,
     to_cnf,
-    CnfClause,
+    walksat,
 )
 import pytest
 
@@ -328,6 +329,25 @@ def test_horn_clause():
     assert hc == HornClause([a1, a2, a3, b])
     hc = HornClause([a1, a2, a3], None)
     assert hc.consequent is False
+
+
+def test_walksat_satisfiable():
+    # A v B is satisfiable
+    A = Variable("A", is_negated=False)
+    B = Variable("B", is_negated=False)
+    sentence = A | B
+    model = walksat(sentence, seed=42)
+    assert model is not None
+    # Verify the model satisfies the sentence
+    assert model.get("A", False) or model.get("B", False)
+
+
+def test_walksat_unsatisfiable():
+    # A & ~A is unsatisfiable
+    A = Variable("A", is_negated=False)
+    sentence = A & ~A
+    model = walksat(sentence, seed=42)
+    assert model is None
 
 
 def test_pl_fc_entails():
